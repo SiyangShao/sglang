@@ -1,0 +1,66 @@
+# Single-user Qwen3.5-4B (4-bit) on one 6 GB RTX 3060 Laptop (sm_86).
+# See README.md for the reasoning behind each flag and measured numbers.
+name: sglang-local-3060
+
+services:
+  sglang:
+    image: sglang-local-3060:v1.0.0-mtp-embed-share
+    build:
+      context: ../../python
+      dockerfile: ../deploy/local-3060/Dockerfile
+    container_name: sglang-qwen35-4b
+    restart: unless-stopped
+    # Reachable only from this machine and over Tailscale, not the LAN.
+    # TAILSCALE_IP defaults to this host's tailnet address (`tailscale ip -4`).
+    ports:
+      - "127.0.0.1:30000:30000"
+      - "${TAILSCALE_IP:-100.72.111.51}:30000:30000"
+    ipc: host
+    devices:
+      - nvidia.com/gpu=all # CDI
+    volumes:
+      - ${HF_HOME:-${HOME}/.cache/huggingface}:/root/.cache/huggingface
+      # nvcc JIT builds (the sm_86 Marlin GEMM alone takes ~6 min), triton and
+      # inductor caches; without this every restart recompiles them.
+      - sglang-jit-cache:/root/.cache/sglang
+    environment:
+      HF_HUB_OFFLINE: "1"
+      # Gates the backported early draft-embedding share (see Dockerfile); at
+      # TP=1 it changes nothing else.
+      SGLANG_ENABLE_EMBED_REPLICATION: "1"
+      TRITON_CACHE_DIR: /root/.cache/sglang/triton
+      TORCHINDUCTOR_CACHE_DIR: /root/.cache/sglang/inductor
+      # Persist triton autotune picks: autotuning allocates a 256 MB L2-flush
+      # buffer, which a near-full 6 GB card may not have after startup.
+      TRITON_CACHE_AUTOTUNING: "1"
+    # Text-only copy made by make_text_only.py from cyankiwi/Qwen3.5-4B-AWQ-4bit.
+    command: >-
+      python3 -m sglang.launch_server
+      --model-path ${MODEL:-/root/.cache/huggingface/text-only/Qwen3.5-4B-AWQ-4bit-text}
+      --served-model-name qwen3.5-4b
+      --host 0.0.0.0 --port 30000
+      --context-length 32768
+      --mem-fraction-static 0.88
+      --max-running-requests 2
+      --max-mamba-cache-size 10
+      --mamba-ssm-dtype bfloat16
+      --attention-backend triton
+      --cuda-graph-max-bs-decode 2
+      --cuda-graph-backend-prefill disabled
+      --speculative-algorithm NEXTN
+      --speculative-num-steps 2
+      --speculative-eagle-topk 1
+      --speculative-num-draft-tokens 3
+      --reasoning-parser qwen3
+      --tool-call-parser qwen3_coder
+      --default-chat-template-kwargs '{"enable_thinking": false}'
+      ${EXTRA_ARGS:-}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:30000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 600s
+
+volumes:
+  sglang-jit-cache:
