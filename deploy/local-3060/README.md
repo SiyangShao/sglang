@@ -132,6 +132,12 @@ on is the difference between starting and OOM.
 captures up to 2048 tokens and OOMs. A 512-token cap cut short-prompt TTFT
 from 91 to 65 ms but OOMed on a 2k-token prompt.
 
+**`--sleep-on-idle`.** Without it the idle scheduler busy-polls: one CPU core
+at ~95% and the GPU held in P0 (1425 MHz, ~27 W) with no requests. With it the
+scheduler blocks on its request sockets (woken at once by a request): idle CPU
+drops to ~2% and the GPU to P8 (210 MHz, ~17 W). Short-prompt TTFT after 15 s of
+idle was 87-100 ms, no slower than back-to-back requests, and decode is unchanged.
+
 **Memory.** `--mem-fraction-static 0.88` leaves room for the
 triton autotuner's 256 MB scratch buffer and chunked-prefill activations.
 With `--max-running-requests 2 --max-mamba-cache-size 10` (5 mamba slots per
